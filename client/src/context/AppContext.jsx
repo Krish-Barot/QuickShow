@@ -23,7 +23,7 @@ export const AppProvider = ({ children }) => {
     const fetchIsAdmin = async () => {
         try {
             const { data } = await axios.get('/api/admin/is-admin', { headers: { Authorization: `Bearer ${await getToken()}` } })
-            setIsAdmin(data.isAdmin);
+            setIsAdmin(Boolean(data.isAdmin));
 
             if (!data.isAdmin && location.pathname.startsWith('/admin')) {
                 navigate('/');
@@ -31,6 +31,7 @@ export const AppProvider = ({ children }) => {
             }
         } catch (error) {
             console.log(error);
+            setIsAdmin(false);
         }
     }
 
@@ -73,6 +74,9 @@ export const AppProvider = ({ children }) => {
         if (user) {
             fetchIsAdmin();
             fetchFavoriteMovies();
+        } else {
+            setIsAdmin(false);
+            setFavoriteMovies([]);
         }
     }, [user]);
  
