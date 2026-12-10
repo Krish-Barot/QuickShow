@@ -10,28 +10,40 @@ const AddShows = () => {
 
   const currency = import.meta.env.VITE_CURRENCY;
 
-  const { user, axios, getToken, image_base_url } = useAppContext();
+  const { user, axios, getToken, image_base_url, fetchShows } = useAppContext();
 
   const [nowPlayingMovies, setNowPlayingMovies] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [selectedMovie, setSelectedMovie] = useState(null);
   const [dateTimeSelection, setDateTimeSelection] = useState({});
   const [dateTimeInput, setDateTimeInput] = useState("");
   const [showPrice, setShowPrice] = useState("");
   const [addingShow, setAddingShow] = useState(false);
 
-  const fetchNowPlayingMovies = async () => {
+  useEffect(() => {
+    const fetchNowPlayingMovies = async () => {
+      try {
+        const { data } = await axios.get('/api/show/now-playing', {
+          headers: { Authorization: `Bearer ${await getToken()}` }
+        });
 
-    try {
-      const { data } = await axios.get('/api/show/now-playing', { headers: { Authorization: `Bearer ${await getToken()}` } })
-
-      if (data.success) {
-        setNowPlayingMovies(data.movies)
+        if (data.success) {
+          setNowPlayingMovies(data.movies || []);
+        } else {
+          toast.error(data.message || 'Failed to load movies');
+        }
+      } catch (error) {
+        console.log("Error fetching movies", error);
+        toast.error(error.response?.data?.message || 'Error fetching movies');
+      } finally {
+        setLoading(false);
       }
-    } catch (error) {
-      console.log("Error fetching movies", error)
-    }
+    };
 
-  }
+    if (user) {
+      fetchNowPlayingMovies();
+    }
+  }, [user, axios, getToken])
 
   const handleDateTimeAdd = () => {
     if (!dateTimeInput) return;
@@ -66,20 +78,26 @@ const AddShows = () => {
   }
 
   const handleSubmit = async () => {
-    try {
-      setAddingShow(true);
-
-      if (!selectedMovie || Object.keys(dateTimeSelection).length === 0 || !showPrice) {
-        return toast('Missing required fields');
+    let effectiveSelection = dateTimeSelection;
+    if (Object.keys(effectiveSelection).length === 0 && dateTimeInput) {
+      const [date, time] = dateTimeInput.split("T");
+      if (date && time) {
+        effectiveSelection = { [date]: [time] };
       }
+    }
 
+    if (!selectedMovie || Object.keys(effectiveSelection).length === 0 || showPrice === "" || Number(showPrice) < 0) {
+      return toast.error('Missing required fields');
+    }
+
+    setAddingShow(true);
+    try {
       const showsInput = [];
-      Object.entries(dateTimeSelection).forEach(([date, times]) => {
+      Object.entries(effectiveSelection).forEach(([date, times]) => {
         times.forEach(time => {
-          const formattedDate = new Date(date).toISOString().split('T')[0];
-          showsInput.push({ 
-            date: formattedDate, 
-            time: time.includes(':') ? time : `${time}:00` 
+          showsInput.push({
+            date,
+            time: time.includes(':') ? time : `${time}:00`
           });
         });
       });
@@ -90,66 +108,65 @@ const AddShows = () => {
         showPrice: Number(showPrice)
       };
 
-      const { data } = await axios.post('/api/show/add', payload, { 
-        headers: { 
+      const { data } = await axios.post('/api/show/add', payload, {
+        headers: {
           'Authorization': `Bearer ${await getToken()}`,
           'Content-Type': 'application/json'
-        } 
-      })
+        }
+      });
 
-      if(data.success){
+      if (data.success) {
         toast.success(data.message);
         setSelectedMovie(null);
         setDateTimeSelection({});
+        setDateTimeInput("");
         setShowPrice("");
+        fetchShows();
       } else {
-        toast.error(data.message)
+        toast.error(data.message || 'Failed to add show');
       }
-
     } catch (error) {
       console.log("Submission error : ", error);
-      toast.error("An error occured. Please try again");
+      toast.error(error.response?.data?.message || "An error occured. Please try again");
+    } finally {
+      setAddingShow(false);
     }
-
-    setAddingShow(false);
   }
 
-  useEffect(() => {
-    if (user) {
-      fetchNowPlayingMovies();
-    }
-  }, [user])
-
-  return nowPlayingMovies.length > 0 ? (
+  return !loading ? (
     <>
       <Title text1="Add" text2="Shows" />
       <p className='mt-10 text-lg font-medium'>Now Playing Movies</p>
 
-      <div className='overflow-x-auto pb-4'>
-        <div className='group flex flex-wrap gap-4 mt-4 w-max'>
-          {nowPlayingMovies.map((movie) => (
-            <div key={movie.id} className={`relative max-w-40 cursor-pointer group-hover:not-hover:opacity-40 hover:-translate-y-1 transition duration-300`} onClick={() => setSelectedMovie(movie.id)} >
-              <div className='relative rounded-lg overflow-hidden'>
-                <img src={image_base_url + movie.poster_path} alt="" className='w-full object-cover brightness-90' />
-                <div className='text-sm flex items-center justify-between p-2 bg-black/70 w-full absolute bottom-0 left-0'>
-                  <p className='flex items-center gap-1 text-gray-400'>
-                    <StarIcon className='w-4 h-4 text-primary fill-primary' />
-                    {movie.vote_average.toFixed(1)}
-                  </p>
-                  <p className='text-gray-300'>{kConverter(movie.vote_count)} Votes</p>
+      {nowPlayingMovies.length > 0 ? (
+        <div className='overflow-x-auto pb-4'>
+          <div className='group flex flex-wrap gap-4 mt-4 w-max'>
+            {nowPlayingMovies.map((movie) => (
+              <div key={movie.id} className={`relative max-w-40 cursor-pointer group-hover:not-hover:opacity-40 hover:-translate-y-1 transition duration-300`} onClick={() => setSelectedMovie(movie.id)} >
+                <div className='relative rounded-lg overflow-hidden'>
+                  <img src={movie.poster_path ? image_base_url + movie.poster_path : ''} alt={movie.title} className='w-full object-cover brightness-90' />
+                  <div className='text-sm flex items-center justify-between p-2 bg-black/70 w-full absolute bottom-0 left-0'>
+                    <p className='flex items-center gap-1 text-gray-400'>
+                      <StarIcon className='w-4 h-4 text-primary fill-primary' />
+                      {(movie.vote_average ?? 0).toFixed(1)}
+                    </p>
+                    <p className='text-gray-300'>{kConverter(movie.vote_count ?? 0)} Votes</p>
+                  </div>
                 </div>
+                {selectedMovie === movie.id && (
+                  <div className='absolute top-2 right-2 flex items-center justify-center bg-primary h-6 w-6 rounded'>
+                    <CheckIcon className='w-4 h-4 text-white' strokeWidth={2.5} />
+                  </div>
+                )}
+                <p className='font-medium truncate'>{movie.title}</p>
+                <p className='text-gray-400 text-sm'>{movie.release_date}</p>
               </div>
-              {selectedMovie === movie.id && (
-                <div className='absolute top-2 right-2 flex items-center justify-center bg-primary h-6 w-6 rounded'>
-                  <CheckIcon className='w-4 h-4 text-white' strokeWidth={2.5} />
-                </div>
-              )}
-              <p className='font-medium truncate'>{movie.title}</p>
-              <p className='text-gray-400 text-sm'>{movie.release_date}</p>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
-      </div>
+      ) : (
+        <p className='mt-4 text-sm text-gray-400'>No movies available right now.</p>
+      )}
 
       {/* Show Price Input */}
       <div className='mt-8'>
@@ -166,7 +183,7 @@ const AddShows = () => {
         <label className="block text-sm font-medium mb-2">Select Date and Time</label>
         <div className='inline-flex gap-5 border border-gray-600 p-1 pl-3 rounded-lg'>
           <input type="datetime-local" value={dateTimeInput} onChange={(e) => setDateTimeInput(e.target.value)} className='outline-none rounded-md cursor-pointer' onClick={(e) => e.target.showPicker && e.target.showPicker()} />
-          <button className='bg-primary/80 text-white px-3 py-2 text-sm rounded-lg hover:bg-primary cursor-pointer' onClick={handleDateTimeAdd}>Add time</button>
+          <button type="button" className='bg-primary/80 text-white px-3 py-2 text-sm rounded-lg hover:bg-primary cursor-pointer' onClick={handleDateTimeAdd}>Add time</button>
         </div>
       </div>
 
@@ -198,7 +215,7 @@ const AddShows = () => {
         )
       }
 
-      <button onClick={handleSubmit} disabled={addingShow} className='bg-primary text-white px-8 py-2 mt-6 rounded hover:bg-primary/90 transition-all cursor-pointer'>Add Show</button>
+      <button type="button" onClick={handleSubmit} disabled={addingShow} className='bg-primary text-white px-8 py-2 mt-6 rounded hover:bg-primary/90 transition-all cursor-pointer disabled:opacity-50'>{addingShow ? 'Adding...' : 'Add Show'}</button>
     </>
   ) : <Loading />
 }

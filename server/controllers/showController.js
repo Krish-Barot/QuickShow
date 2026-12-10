@@ -23,16 +23,21 @@ export const addShow = async (req, res) => {
     try {
         const { movieId, showsInput, showPrice } = req.body;
 
-        let movie = await Movie.findById(movieId);
+        if (!movieId || !Array.isArray(showsInput) || showsInput.length === 0 || showPrice === undefined || showPrice === null || Number(showPrice) < 0) {
+            return res.json({ success: false, message: "Missing or invalid required fields" });
+        }
+
+        const normalizedMovieId = String(movieId);
+        let movie = await Movie.findById(normalizedMovieId);
 
         if (!movie) {
             // Fetch movie details and credits from TMDB API
             const [movieDetailsResponse, movieCreditsResponse] = await Promise.all([
-                axios.get(`https://api.themoviedb.org/3/movie/${movieId}`, {
+                axios.get(`https://api.themoviedb.org/3/movie/${normalizedMovieId}`, {
                     headers: { Authorization: `Bearer ${process.env.TMDB_API_KEY}` }
                 }),
 
-                axios.get(`https://api.themoviedb.org/3/movie/${movieId}/credits`, {
+                axios.get(`https://api.themoviedb.org/3/movie/${normalizedMovieId}/credits`, {
                     headers: { Authorization: `Bearer ${process.env.TMDB_API_KEY}` }
                 })
             ]);
@@ -41,18 +46,18 @@ export const addShow = async (req, res) => {
             const movieCreditsData = movieCreditsResponse.data;
 
             const movieDetails = {
-                _id: movieId,
-                title: movieApiData.title,
-                overview: movieApiData.overview,
-                poster_path: movieApiData.poster_path,
-                backdrop_path: movieApiData.backdrop_path,
-                genres: movieApiData.genres,
-                casts: movieCreditsData.cast,
-                release_date: movieApiData.release_date,
-                original_language: movieApiData.original_language,
+                _id: normalizedMovieId,
+                title: movieApiData.title || "Untitled",
+                overview: movieApiData.overview || "No overview available.",
+                poster_path: movieApiData.poster_path || movieApiData.backdrop_path || "N/A",
+                backdrop_path: movieApiData.backdrop_path || movieApiData.poster_path || "N/A",
+                genres: movieApiData.genres || [],
+                casts: movieCreditsData.cast || [],
+                release_date: movieApiData.release_date || "TBA",
+                original_language: movieApiData.original_language || "en",
                 tagline: movieApiData.tagline || "",
-                vote_average: movieApiData.vote_average,
-                runtime: movieApiData.runtime
+                vote_average: movieApiData.vote_average ?? 0,
+                runtime: movieApiData.runtime ?? 0
             }
 
             // Add movie to the database
@@ -63,23 +68,32 @@ export const addShow = async (req, res) => {
 
         showsInput.forEach(show => {
             const dateTimeString = `${show.date}T${show.time}`;
-            showsToCreate.push({
-                movie: movieId,
-                showDateTime: new Date(dateTimeString),
-                showPrice,
-                occupiedSeats: {}
-            });
+            const parsedDate = new Date(dateTimeString);
+            if (!Number.isNaN(parsedDate.getTime())) {
+                showsToCreate.push({
+                    movie: normalizedMovieId,
+                    showDateTime: parsedDate,
+                    showPrice: Number(showPrice),
+                    occupiedSeats: {}
+                });
+            }
         });
 
-        if (showsToCreate.length > 0) {
-            await Show.insertMany(showsToCreate)
+        if (showsToCreate.length === 0) {
+            return res.json({ success: false, message: "No valid show date-times provided" });
         }
 
-        // Trigger inngest event
-        await inngest.send({
-            name: "app/show.added",
-            data: {movieTitle: movie.title}
-        })
+        await Show.insertMany(showsToCreate);
+
+        // Trigger inngest event without failing the booking response if notification dispatch errors
+        try {
+            await inngest.send({
+                name: "app/show.added",
+                data: { movieTitle: movie.title }
+            });
+        } catch (inngestError) {
+            console.error("Failed to dispatch Inngest show.added event:", inngestError.message);
+        }
 
         res.json({ success: true, message: "Show added successfully" });
     } catch (error) {
@@ -92,10 +106,15 @@ export const addShow = async (req, res) => {
 export const getShows = async (req, res) => {
     try {
         const shows = await Show.find().populate('movie').sort({ showDateTime: 1 });
-        // filter unique shows
-        const uniqueShows = new Set(shows.map(show => show.movie))
+        // filter unique movies
+        const uniqueMoviesMap = new Map();
+        shows.forEach(show => {
+            if (show.movie && !uniqueMoviesMap.has(show.movie._id)) {
+                uniqueMoviesMap.set(show.movie._id, show.movie);
+            }
+        });
 
-        res.json({ success: true, shows: Array.from(uniqueShows) })
+        res.json({ success: true, shows: Array.from(uniqueMoviesMap.values()) })
     } catch (error) {
         console.log(error);
         res.json({ success: false, message: error.message });

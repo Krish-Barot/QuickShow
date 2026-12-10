@@ -76,7 +76,7 @@ export const AppProvider = ({ children }) => {
         }
     }, [user]);
  
-    const value = { axios, fetchIsAdmin, user, getToken, navigate, isAdmin, shows, favoriteMovies, fetchFavoriteMovies, image_base_url };
+    const value = { axios, fetchIsAdmin, user, getToken, navigate, isAdmin, shows, fetchShows, favoriteMovies, fetchFavoriteMovies, image_base_url };
     return (
         <AppContext.Provider value={value}>
             {children}
